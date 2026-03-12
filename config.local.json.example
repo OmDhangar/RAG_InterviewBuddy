@@ -1,0 +1,65 @@
+{
+    "ollama": {
+        "host": "http://localhost:11434",
+        "generator_model": "qwen2.5-coder:14b",
+        "generator_fallback_model": "qwen2.5:7b",
+        "verifier_model": "qwen2.5:7b",
+        "embed_model": "nomic-embed-text",
+        "timeout": 120,
+        "max_retries": 3
+    },
+    "chroma": {
+        "persist_dir": "./chroma_db",
+        "collection_project": "project_chunks",
+        "collection_dsa": "dsa_chunks"
+    },
+    "pocketbase": {
+        "enabled": false,
+        "host": "https://your-vps.example.com",
+        "email": "admin@example.com",
+        "password": "YOUR_POCKETBASE_PASSWORD",
+        "collections": {
+            "code_questions": "code_questions",
+            "dsa_problems": "dsa_problems",
+            "reviews": "reviews"
+        }
+    },
+    "ingest": {
+        "project_dirs": [
+            "D:/Projects/EGramPanchayat-Wathode/Backend"
+        ],
+        "dsa_dirs": [],
+        "chunk_min_tokens": 800,
+        "chunk_max_tokens": 1200,
+        "chunk_overlap_tokens": 100,
+        "supported_extensions": [
+            ".py",
+            ".js",
+            ".ts",
+            ".go",
+            ".java",
+            ".rs",
+            ".cpp",
+            ".c"
+        ],
+        "dsa_files": [
+            "./test-fixtures/sample_dsa"
+        ]
+    },
+    "generation": {
+        "questions_min": 8,
+        "questions_max": 12,
+        "plan_duration_min": 5,
+        "plan_duration_max": 10,
+        "daily_dsa_count": 5
+    },
+    "api": {
+        "host": "0.0.0.0",
+        "port": 8000,
+        "api_key": "YOUR_UNIQUE_API_KEY",
+        "enabled": true
+    },
+    "backup_dir": "./backup",
+    "outbox_dir": "./outbox",
+    "log_level": "INFO"
+}

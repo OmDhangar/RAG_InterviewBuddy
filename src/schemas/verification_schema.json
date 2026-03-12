@@ -1,0 +1,100 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "VerificationResult",
+    "description": "Output schema for verifier agent and adjudicator",
+    "type": "object",
+    "required": [
+        "verdict",
+        "score",
+        "confidence",
+        "evidence",
+        "signals",
+        "decision"
+    ],
+    "properties": {
+        "verdict": {
+            "type": "string",
+            "enum": [
+                "yes",
+                "partial",
+                "no"
+            ],
+            "description": "Verifier binary verdict"
+        },
+        "score": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "S_v signal: yes→1.0, partial→0.5, no→0.0"
+        },
+        "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Final adjudicated confidence after penalties"
+        },
+        "raw_confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Weighted confidence before multiplicative penalties"
+        },
+        "evidence": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "1–3 evidence sentences from context"
+        },
+        "signals": {
+            "type": "object",
+            "required": [
+                "s_g",
+                "s_p",
+                "s_v",
+                "s_s",
+                "s_r"
+            ],
+            "properties": {
+                "s_g": {
+                    "type": "number",
+                    "description": "Generator self-score (W=0.30)"
+                },
+                "s_p": {
+                    "type": "number",
+                    "description": "Paraphrase similarity (W=0.15)"
+                },
+                "s_v": {
+                    "type": "number",
+                    "description": "Verifier verdict score (W=0.30)"
+                },
+                "s_s": {
+                    "type": "number",
+                    "description": "Static check score (W=0.15)"
+                },
+                "s_r": {
+                    "type": "number",
+                    "description": "Retrieval similarity (W=0.10)"
+                }
+            }
+        },
+        "decision": {
+            "type": "string",
+            "enum": [
+                "auto_publish",
+                "publish_with_review_flag",
+                "queue_for_manual_review"
+            ],
+            "description": "Publish decision based on confidence thresholds"
+        },
+        "penalties_applied": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "List of multiplicative penalties applied"
+        }
+    }
+}

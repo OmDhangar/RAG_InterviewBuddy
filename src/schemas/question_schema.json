@@ -1,0 +1,131 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "QuestionRecord",
+    "description": "PocketBase record schema for code_questions and dsa_problems collections",
+    "type": "object",
+    "required": [
+        "id",
+        "question",
+        "hint",
+        "type",
+        "source",
+        "confidence",
+        "verification",
+        "createdAt"
+    ],
+    "properties": {
+        "id": {
+            "type": "string",
+            "description": "UUID of the record"
+        },
+        "question": {
+            "type": "string",
+            "description": "Full question text"
+        },
+        "hint": {
+            "type": "string",
+            "description": "Brief hint (NO full answer)"
+        },
+        "type": {
+            "type": "string",
+            "enum": [
+                "mcq",
+                "short_answer",
+                "why_line",
+                "debug_snippet",
+                "missing_piece"
+            ],
+            "description": "Question type"
+        },
+        "options": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "MCQ options A–D (only for type=mcq)"
+        },
+        "lineRef": {
+            "type": "string",
+            "description": "Optional line number or function name reference"
+        },
+        "source": {
+            "type": "string",
+            "description": "Source file path or problem name"
+        },
+        "tags": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "description": "Topic tags"
+        },
+        "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Adjudicated confidence score"
+        },
+        "decision": {
+            "type": "string",
+            "enum": [
+                "auto_publish",
+                "publish_with_review_flag",
+                "queue_for_manual_review"
+            ]
+        },
+        "verification": {
+            "type": "object",
+            "description": "Full adjudication result (see verification_schema.json)"
+        },
+        "createdAt": {
+            "type": "string",
+            "format": "date-time"
+        },
+        "syncedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when record was confirmed synced to PocketBase"
+        },
+        "pattern": {
+            "type": "string",
+            "description": "DSA pattern (dsa_practice mode only)"
+        },
+        "difficulty": {
+            "type": "string",
+            "enum": [
+                "Easy",
+                "Medium",
+                "Hard"
+            ],
+            "description": "Problem difficulty (dsa_practice mode only)"
+        }
+    },
+    "example": {
+        "id": "3a1b2c4d-...",
+        "question": "Why does the BFS traversal use a deque instead of a list here?",
+        "hint": "Think about O(1) popleft vs O(n) pop(0) — which collections support this?",
+        "type": "why_line",
+        "source": "src/graph/bfs.py",
+        "tags": [
+            "graph",
+            "bfs",
+            "complexity"
+        ],
+        "confidence": 0.82,
+        "decision": "auto_publish",
+        "verification": {
+            "verdict": "yes",
+            "score": 1.0,
+            "signals": {
+                "s_g": 1.0,
+                "s_p": 0.78,
+                "s_v": 1.0,
+                "s_s": 1.0,
+                "s_r": 0.91
+            },
+            "penalties_applied": []
+        },
+        "createdAt": "2025-11-01T08:00:00Z",
+        "syncedAt": "2025-11-01T08:00:05Z"
+    }
+}
