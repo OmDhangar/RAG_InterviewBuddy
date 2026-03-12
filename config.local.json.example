@@ -47,8 +47,9 @@
         ]
     },
     "generation": {
-        "questions_min": 8,
-        "questions_max": 12,
+        "questions_min": 3,
+        "questions_max": 5,
+        "explanationDepth": "deep",
         "plan_duration_min": 5,
         "plan_duration_max": 10,
         "daily_dsa_count": 5

@@ -15,6 +15,8 @@ if sys.stderr.encoding and sys.stderr.encoding.lower() != "utf-8":
 import click
 from rich.console import Console
 from rich.panel import Panel
+from rich.rule import Rule
+from rich.text import Text
 
 console = Console()
 logger = logging.getLogger(__name__)
@@ -113,18 +115,77 @@ def _print_result(result: dict) -> None:  # type: ignore[type-arg]
     if not result:
         console.print("[yellow]No result returned[/]")
         return
+
+    # ── Code Explanation (project_explain mode only) ───────────────────────────
+    explanation = result.get("codeExplanation")
+    if explanation and isinstance(explanation, dict) and "error" not in explanation:
+        console.print()
+        console.print(Rule("[bold magenta]Code Explanation[/]"))
+
+        # Overview
+        overview = explanation.get("overview", "")
+        if overview:
+            console.print(Panel(f"[italic]{overview}[/]", title="[magenta]Overview[/]", border_style="magenta"))
+
+        # Flow Diagram
+        flow = explanation.get("flowDiagram", [])
+        if flow:
+            console.print("[bold cyan]  Flow[/]")
+            for bullet in flow:
+                console.print(f"    [cyan]→[/] {bullet}")
+            console.print()
+
+        # Key Components
+        keys = explanation.get("keyComponents", [])
+        if keys:
+            console.print("[bold green]  Key Components[/]")
+            for bullet in keys:
+                console.print(f"    [green]◆[/] {bullet}")
+            console.print()
+
+        # Potential Gaps
+        gaps = explanation.get("potentialGaps", [])
+        if gaps:
+            console.print("[bold yellow]  Potential Gaps[/]")
+            for bullet in gaps:
+                console.print(f"    [yellow]⚠[/] {bullet}")
+            console.print()
+
+        # Bug flag
+        if result.get("hasBugFlag"):
+            console.print("[bold red]  ⚑ Bug-related gaps detected — see 'Potential Gaps' above[/]")
+            console.print()
+
+    elif explanation and "error" in explanation:
+        console.print(f"[dim yellow]⚠ Explanation: {explanation['error']}[/]")
+        console.print()
+
+    # ── Plan ──────────────────────────────────────────────────────────────────
+    console.print(Rule("[bold green]Daily Plan[/]"))
     console.print(Panel(f"[bold green]{result.get('planSummary', 'Plan')}[/]"))
     for step in result.get("planSteps", []):
         console.print(f"  • {step}")
     console.print()
-    for i, q in enumerate(result.get("questions", []), 1):
-        console.print(
-            f"[bold]{i}. [{q.get('type', '?')}][/] {q.get('question', '')}"
-        )
-        console.print(f"   [dim]Hint: {q.get('hint', '')}[/]")
-        console.print(
-            f"   [dim]Confidence: {q.get('confidence', 0):.2f} → {q.get('decision', '')}[/]\n"
-        )
+
+    # ── Questions ────────────────────────────────────────────────────────────
+    questions = result.get("questions", [])
+    if questions:
+        console.print(Rule("[bold blue]Interview Questions[/]"))
+        for i, q in enumerate(questions, 1):
+            ref = q.get("referencesExplanationSection", "")
+            ref_tag = f" [dim magenta][→ {ref}][/]" if ref and ref != "general" else ""
+            console.print(
+                f"[bold]{i}. [{q.get('type', '?')}][/]{ref_tag} {q.get('question', '')}"
+            )
+            console.print(f"   [dim]Hint: {q.get('hint', '')}[/]")
+            console.print(
+                f"   [dim]Confidence: {q.get('confidence', 0):.2f} → {q.get('decision', '')}[/]\n"
+            )
+
+    # ── Overall confidence footer ─────────────────────────────────────────────
+    overall = result.get("overallConfidence")
+    if overall is not None:
+        console.print(f"[dim]Overall confidence: {overall:.2f}[/]")
 
 
 if __name__ == "__main__":

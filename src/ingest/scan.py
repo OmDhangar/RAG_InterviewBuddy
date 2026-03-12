@@ -177,42 +177,73 @@ async def scan_and_ingest(mode: str, override_path: str | None = None) -> int:
                 logger.info("Ingested %d chunks from %s", len(docs), fp)
 
     elif mode == "dsa_practice":
-        dirs = [override_path] if override_path else cfg["ingest"]["dsa_dirs"]
-        for d in dirs:
-            for fp in Path(d).rglob("*"):
-                if fp.suffix == ".pdf":
-                    raw = extract_pdf_text(fp)
-                    problems = split_pdf_problems(raw)
-                elif fp.suffix == ".md":
-                    problems = extract_md_problems(fp)
-                else:
-                    continue
+        # Combine directories and individual files
+        dirs = [override_path] if override_path else cfg["ingest"].get("dsa_dirs", [])
+        files = cfg["ingest"].get("dsa_files", [])
+        
+        # Build list of file paths to process
+        paths_to_process: list[Path] = []
+        if override_path:
+            paths_to_process.extend(Path(override_path).rglob("*"))
+        else:
+            for d in dirs:
+                paths_to_process.extend(Path(d).rglob("*"))
+            for f in files:
+                paths_to_process.append(Path(f))
 
-                texts = [f"{p['title']}\n\n{p['body']}" for p in problems]
-                vectors = await ollama.embed_batch(texts)
-                docs = []
-                for i, (prob, text, vec) in enumerate(zip(problems, texts, vectors)):
-                    docs.append(
-                        {
-                            "id": f"{fp}::problem_{i}",
-                            "text": text,
-                            "embedding": vec,
-                            "metadata": {
-                                "file": str(fp),
-                                "idx": i,
-                                "title": prob["title"],
-                                "mode": mode,
-                                "lastReviewed": "",
-                                "weakScore": 0.0,
-                                "correctAttempts": 0,
-                                "pattern": "",  # TODO: auto-detect pattern
-                                "difficulty": "",  # TODO: detect Easy/Medium/Hard
-                            },
-                        }
-                    )
-                chroma.upsert_batch(docs)
-                total_chunks += len(docs)
-                logger.info("Ingested %d DSA problems from %s", len(docs), fp)
+        for fp in paths_to_process:
+            if not fp.is_file():
+                continue
+                
+            problems: list[dict[str, str]] = []
+            if fp.suffix == ".pdf":
+                raw = extract_pdf_text(fp)
+                problems = split_pdf_problems(raw)
+            elif fp.suffix == ".md":
+                problems = extract_md_problems(fp)
+            elif fp.suffix == ".json":
+                try:
+                    import json
+                    data = json.loads(fp.read_text(encoding="utf-8"))
+                    # Support both single object and list of objects
+                    if isinstance(data, list):
+                        problems = data
+                    elif isinstance(data, dict):
+                        problems = [data]
+                except Exception as e:
+                    logger.error("Failed to parse JSON DSA file %s: %s", fp, e)
+                    continue
+            else:
+                continue
+
+            if not problems:
+                continue
+
+            texts = [f"{p.get('title', 'Unknown')}\n\n{p.get('body', '')}" for p in problems]
+            vectors = await ollama.embed_batch(texts)
+            docs = []
+            for i, (prob, text, vec) in enumerate(zip(problems, texts, vectors)):
+                docs.append(
+                    {
+                        "id": f"{fp}::problem_{i}",
+                        "text": text,
+                        "embedding": vec,
+                        "metadata": {
+                            "file": str(fp),
+                            "idx": i,
+                            "title": prob.get("title", f"Problem {i}"),
+                            "mode": mode,
+                            "lastReviewed": "",
+                            "weakScore": 0.0,
+                            "correctAttempts": 0,
+                            "pattern": "",  # TODO: auto-detect pattern
+                            "difficulty": "",  # TODO: detect Easy/Medium/Hard
+                        },
+                    }
+                )
+            chroma.upsert_batch(docs)
+            total_chunks += len(docs)
+            logger.info("Ingested %d DSA problems from %s", len(docs), fp)
 
     # Export backup after ingest
     chroma.export_backup()

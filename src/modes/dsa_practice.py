@@ -180,6 +180,8 @@ async def run_dsa_practice(
     # 6. Annotate + sync
     # ------------------------------------------------------------------
     enriched_questions: list[dict[str, Any]] = []
+    overall_confidence = adj_results[0].get("overallConfidence", 0.0) if adj_results else 0.0
+
     for q, adj in zip(questions, adj_results):
         enriched = {
             **q,
@@ -200,7 +202,7 @@ async def run_dsa_practice(
             source=q.get("source", ""),
             tags=q.get("tags", []),
             confidence=adj["confidence"],
-            verification=adj["adjudication"],
+            verification=adj,
             extra={
                 "pattern": q.get("pattern", ""),
                 "difficulty": q.get("difficulty", ""),
@@ -214,6 +216,7 @@ async def run_dsa_practice(
         "planSteps": gen_result.get("planSteps", []),
         "patternStats": pattern_stats,
         "questions": enriched_questions,
+        "overallConfidence": overall_confidence,
         "problemsSelected": len(selected),
         "totalProblemsIndexed": len(results),
     }

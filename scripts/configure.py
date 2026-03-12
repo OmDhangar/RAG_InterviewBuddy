@@ -273,6 +273,7 @@ class ConfigWizard(tk.Tk):
             file_types=[
                 ("JSON files", "*.json"),
                 ("Markdown files", "*.md"),
+                ("PDF files", "*.pdf"),
                 ("All files", "*.*"),
             ],
         )

@@ -13,9 +13,49 @@ from src.generation.generator import generate_plan_and_questions  # type: ignore
 from src.generation.paraphrase import paraphrase_and_score  # type: ignore[import]
 from src.sync.pocketbase_sync import PocketBaseSync  # type: ignore[import]
 from src.validators.static_checks import run_static_checks  # type: ignore[import]
-from src.verifier.verifier import verify_batch  # type: ignore[import]
+from src.verifier.verifier import verify_question, verify_batch  # type: ignore[import]
 
 logger = logging.getLogger(__name__)
+
+# Sentinel explanation used when generation fails to produce one
+_EXPLANATION_FALLBACK: dict[str, Any] = {
+    "error": "Generation failed — using basic plan"
+}
+
+# Verdict → numeric score reused from verifier module (avoid re-import)
+_VERDICT_SCORE: dict[str, float] = {"yes": 1.0, "partial": 0.5, "no": 0.0}
+
+
+async def _verify_explanation(
+    code_explanation: dict[str, Any],
+    context: str,
+) -> tuple[dict[str, Any], float]:
+    """
+    Verify the generated codeExplanation against retrieved context.
+
+    Uses the existing verify_question() reusing 'overview' as the hint.
+    Returns (verification_result_dict, numeric_score).
+    On any failure, defaults to partial (0.5).
+    """
+    if "error" in code_explanation:
+        # Fallback explanation — treat as partial
+        return {"verdict": "partial", "score": 0.5, "confidence": 0.3, "evidence": []}, 0.5
+
+    overview = code_explanation.get("overview", "")
+    if not overview:
+        return {"verdict": "partial", "score": 0.5, "confidence": 0.3, "evidence": []}, 0.5
+
+    try:
+        result = await verify_question(
+            question="Summarize the high-level purpose, entry points, and tech stack of this code.",
+            hint=overview,
+            context=context,
+        )
+        score = _VERDICT_SCORE.get(result.get("verdict", "partial"), 0.5)
+        return result, score
+    except Exception as exc:
+        logger.warning("Explanation verification failed: %s", exc)
+        return {"verdict": "partial", "score": 0.5, "confidence": 0.3, "evidence": []}, 0.5
 
 
 async def run_project_explain(
@@ -27,14 +67,16 @@ async def run_project_explain(
 
     1. Query ChromaDB for relevant code chunks (prioritize weak areas)
     2. Build context from top chunks
-    3. Generate plan + questions
-    4. Paraphrase hints (parallel would be ideal — sequential for now)
-    5. Verify questions against context
-    6. Run static checks on retrieved code
-    7. Adjudicate confidence + decisions
-    8. Sync to PocketBase (async outbox)
+    3. Generate plan + questions  (now includes codeExplanation)
+    4. Extract & verify codeExplanation
+    5. Paraphrase hints (sequential)
+    6. Verify questions against context + explanation
+    7. Run static checks on retrieved code
+    8. Adjudicate confidence + decisions  (with S_e signal)
+    9. Sync to PocketBase (async outbox)
 
-    Returns the enriched plan dict with questions annotated with decisions.
+    Returns the enriched plan dict with questions annotated with decisions,
+    plus codeExplanation, overallConfidence, and hasBugFlag.
     """
     cfg = config.load_config()
     ollama = OllamaClient()
@@ -53,9 +95,12 @@ async def run_project_explain(
     if not results:
         logger.warning("No chunks found in ChromaDB — please run ingest first")
         return {
+            "codeExplanation": _EXPLANATION_FALLBACK,
             "planSummary": "No code indexed yet. Please run `ingest` first.",
             "planSteps": ["Run: python src/cli.py ingest --mode project_explain"],
             "questions": [],
+            "overallConfidence": 0.0,
+            "hasBugFlag": False,
         }
 
     # Sort by weakScore descending to prioritize harder areas
@@ -69,25 +114,71 @@ async def run_project_explain(
     )
     top_similarity = results[0]["similarity"] if results else 0.0
 
+
+    # Filter chunks reviewed within the cooldown window
+    cooldown_hours: int = config.get("generation.chunkCooldownHours", 24)
+    if cooldown_hours > 0:
+        from datetime import timezone, timedelta
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=cooldown_hours)
+        def _recently_reviewed(r: dict) -> bool:
+            ts = r["metadata"].get("lastReviewed", "")
+            if not ts:
+                return False
+            try:
+                reviewed = datetime.fromisoformat(ts).replace(tzinfo=timezone.utc)
+                return reviewed > cutoff
+            except ValueError:
+                return False
+        
+        fresh = [r for r in results if not _recently_reviewed(r)]
+        if len(fresh) >= 3:          # only apply filter if enough fresh chunks remain
+            results = fresh
+        else:
+            logger.info("Cooldown filter skipped — not enough fresh chunks (%d available)", len(fresh))
+
+
     # ------------------------------------------------------------------
-    # 2. Generate plan + questions
+    # 2. Generate plan + questions  (single call — includes codeExplanation)
     # ------------------------------------------------------------------
     q_cfg = cfg.get("generation", {})
     gen_result = await generate_plan_and_questions(
         context_snippet=context,
         mode="project_explain",
         extra_context=f"Files: {[r['metadata'].get('file') for r in results[:5]]}",
-        questions_min=q_cfg.get("questions_min", 8),
-        questions_max=min(limit, q_cfg.get("questions_max", 12)),
+        questions_min=q_cfg.get("questions_min", 3),
+        questions_max=min(limit, q_cfg.get("questions_max", 5)),
     )
+
+    # ------------------------------------------------------------------
+    # 3. Extract codeExplanation with graceful fallback
+    # ------------------------------------------------------------------
+    try:
+        code_explanation: dict[str, Any] = gen_result["codeExplanation"]
+        if not isinstance(code_explanation, dict):
+            raise KeyError("codeExplanation is not a dict")
+    except KeyError:
+        logger.warning("Explanation gen failed; fallback to questions-only")
+        code_explanation = dict(_EXPLANATION_FALLBACK)
 
     questions: list[dict[str, Any]] = gen_result.get("questions", [])
     if not questions:
         logger.warning("Generator returned no questions")
-        return gen_result
+        return {
+            **gen_result,
+            "codeExplanation": code_explanation,
+            "overallConfidence": 0.0,
+            "hasBugFlag": False,
+        }
 
     # ------------------------------------------------------------------
-    # 3. Paraphrase hints
+    # 4. Verify codeExplanation against context
+    # ------------------------------------------------------------------
+    explanation_verdict_result, explanation_verdict_score = await _verify_explanation(
+        code_explanation, context
+    )
+
+    # ------------------------------------------------------------------
+    # 5. Paraphrase hints
     # ------------------------------------------------------------------
     paraphrase_results: list[dict[str, Any]] = []
     for q in questions:
@@ -95,21 +186,31 @@ async def run_project_explain(
         paraphrase_results.append(p)
 
     # ------------------------------------------------------------------
-    # 4. Verify questions
+    # 6. Verify questions — augment context with explanation for tighter checks
     # ------------------------------------------------------------------
-    verifications = await verify_batch(questions, context=context)
+    # Append a brief explanation summary so the verifier can check alignment
+    explanation_summary = (
+        f"\n\n[Code Explanation Context]\nOverview: {code_explanation.get('overview', '')}\n"
+        f"Flow: {'; '.join(code_explanation.get('flowDiagram', []))}"
+    )
+    augmented_context = context + explanation_summary
+    verifications = await verify_batch(questions, context=augmented_context)
 
     # ------------------------------------------------------------------
-    # 5. Static checks on retrieved source
+    # 7. Static checks on retrieved source
     # ------------------------------------------------------------------
-    # Use the top chunk for static checks
     top_lang = results[0]["metadata"].get("lang", "py") if results else "py"
     top_source = results[0]["text"] if results else ""
     static_result = run_static_checks(top_source, top_lang)
-    static_results = [static_result] * len(questions)  # Same source for all
+
+    # Flag if potentialGaps mentions bugs (case-insensitive)
+    gaps_text = " ".join(code_explanation.get("potentialGaps", [])).lower()
+    has_bug_flag = "bug" in gaps_text or "defect" in gaps_text or "error" in gaps_text
+
+    static_results = [static_result] * len(questions)
 
     # ------------------------------------------------------------------
-    # 6. Adjudicate
+    # 8. Adjudicate (with S_e signal)
     # ------------------------------------------------------------------
     adj_results = adjudicate_batch(
         questions=questions,
@@ -117,10 +218,14 @@ async def run_project_explain(
         paraphrase_results=paraphrase_results,
         static_results=static_results,
         retrieval_similarities=[top_similarity] * len(questions),
+        explanation_verdicts=[explanation_verdict_score] * len(questions),
     )
 
+    # overallConfidence is shared across all adj results (set by adjudicate_batch)
+    overall_confidence: float = adj_results[0].get("overallConfidence", 0.0) if adj_results else 0.0
+
     # ------------------------------------------------------------------
-    # 7. Annotate questions with decisions
+    # 9. Annotate questions with decisions + sync to PocketBase
     # ------------------------------------------------------------------
     enriched_questions: list[dict[str, Any]] = []
     for q, adj in zip(questions, adj_results):
@@ -152,9 +257,13 @@ async def run_project_explain(
     await syncer.flush_outbox()
 
     return {
+        "codeExplanation": code_explanation,
+        "explanationVerdict": explanation_verdict_result,
         "planSummary": gen_result.get("planSummary", ""),
         "planSteps": gen_result.get("planSteps", []),
         "questions": enriched_questions,
+        "overallConfidence": overall_confidence,
+        "hasBugFlag": has_bug_flag,
         "sourceFiles": [r["metadata"].get("file") for r in results[:5]],
         "totalChunksRetrieved": len(results),
     }
